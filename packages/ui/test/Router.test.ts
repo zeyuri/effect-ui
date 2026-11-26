@@ -820,6 +820,217 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  describe("Router.blocked with onAttempt", () => {
+    const GuardMessage = UiSchema.TaggedEnum({
+      ChangedRoute: { route: AppRoute },
+      Dirty: { label: Schema.String },
+      Clean: {},
+      Go: { route: AppRoute },
+      Leave: { route: AppRoute },
+      Navigated: { outcome: Router.Outcome },
+      Blocked: { attempt: Router.BlockedNavigation, label: Schema.String }
+    })
+    /** A root that blocks while dirty and keeps each stopped navigation, tagged with the label it had then. */
+    const Guard = Component.define({
+      name: "Guard",
+      props: Schema.Struct({ route: AppRoute }),
+      model: Schema.Struct({
+        route: AppRoute,
+        label: Schema.String,
+        dirty: Schema.Boolean,
+        outcomes: Schema.Array(Router.Outcome),
+        attempts: Schema.Array(Schema.Struct({
+          attempt: Router.BlockedNavigation,
+          label: Schema.String
+        }))
+      }),
+      message: GuardMessage
+    }).make({
+      init: ($) => ({
+        route: $.props.route,
+        label: "",
+        dirty: false,
+        outcomes: [],
+        attempts: []
+      }),
+      update: ($, message) =>
+        GuardMessage.match(message, {
+          ChangedRoute: ({ route }) => ({ ...$.model, route }),
+          Dirty: ({ label }) => ({ ...$.model, label, dirty: true }),
+          Clean: () => ({ ...$.model, dirty: false }),
+          Go: ({ route }) =>
+            $.run(
+              Router.push(AppRoute, route).pipe(
+                Command.map((outcome) => GuardMessage.Navigated({ outcome }))
+              )
+            ),
+          // Ends the block and pushes in one update: the block stops before the push runs.
+          Leave: ({ route }) =>
+            $.evolve({ dirty: false }).run(
+              Router.push(AppRoute, route).pipe(
+                Command.map((outcome) => GuardMessage.Navigated({ outcome }))
+              )
+            ),
+          Navigated: ({ outcome }) => ({
+            ...$.model,
+            outcomes: [...$.model.outcomes, outcome]
+          }),
+          Blocked: ({ attempt, label }) => ({
+            ...$.model,
+            attempts: [...$.model.attempts, { attempt, label }]
+          })
+        }),
+      subscriptions: ({ model }) => [
+        Router.subscription(
+          AppRoute,
+          model.route,
+          (route) => GuardMessage.ChangedRoute({ route })
+        ),
+        model.dirty &&
+        (model.label === "silent" || model.label === "duplicate") &&
+        Router.blocked("draft"),
+        model.dirty && model.label !== "silent" && Router.blocked("draft", {
+          onAttempt: (attempt) =>
+            GuardMessage.Blocked({ attempt, label: model.label })
+        })
+      ],
+      view: (h, model) => h.el("p", model.route._tag)
+    })
+
+    it.effect("rejects two declarations of one key even when only one has onAttempt", () =>
+      run(
+        setup("/people/1").layer,
+        Effect.gen(function*() {
+          const root = yield* TestHost.mount(Guard, Router.props(AppRoute))
+          yield* TestHost.settle
+          root.send(GuardMessage.Dirty({ label: "duplicate" }))
+          const crashed = yield* Effect.flip(TestHost.settle)
+          assert.strictEqual(crashed._tag, "RootCrashed")
+        })
+      ))
+
+    it.effect("uses the latest declaration when a held key gains or loses onAttempt", () =>
+      run(
+        setup("/people/1").layer,
+        Effect.gen(function*() {
+          const router = yield* Router.Router
+          const root = yield* TestHost.mount(Guard, Router.props(AppRoute))
+          for (const label of ["silent", "listening", "silent"]) {
+            root.send(GuardMessage.Dirty({ label }))
+            yield* TestHost.settle
+            assert.isTrue(router.blocked())
+            assert.strictEqual(
+              yield* router.refuse("/plain", false),
+              label === "listening"
+            )
+          }
+          assert.deepStrictEqual(
+            root.model()?.attempts.map(({ label }) => label),
+            ["listening"]
+          )
+        })
+      ))
+
+    it.effect("sends a message for each stopped link and reverted pop, mapped by the latest declaration", () => {
+      const { history, layer } = setup("/people/1")
+      return run(
+        layer,
+        Effect.gen(function*() {
+          const router = yield* Router.Router
+          const root = yield* TestHost.mount(Guard, Router.props(AppRoute))
+          yield* TestHost.settle
+          // Clean: nothing is refused, and the browser keeps the links the routes don't follow.
+          assert.isFalse(yield* router.refuse("https://example.com/", true))
+          assert.strictEqual(yield* router.navigate("/people/2"), "navigated")
+          yield* TestHost.settle
+          root.send(GuardMessage.Dirty({ label: "first" }))
+          yield* TestHost.settle
+          // The key stays the same, so the Subscription keeps running and reads the new label.
+          root.send(GuardMessage.Dirty({ label: "second" }))
+          yield* TestHost.settle
+
+          assert.strictEqual(yield* router.navigate("/people/1#bio"), "blocked")
+          assert.isTrue(yield* router.refuse("/plain", false))
+          assert.isTrue(yield* router.refuse("https://example.com/", true))
+          // The back button: the Router moves forward again and says where the user was going.
+          history.go(-1)
+          // A Command returns its outcome and sends nothing more.
+          root.send(GuardMessage.Go({ route: AppRoute.Home() }))
+          yield* TestHost.settle
+
+          assert.strictEqual(history.index(), 1)
+          assert.strictEqual(root.model()?.route._tag, "Person")
+          assert.deepStrictEqual(root.model()?.outcomes, ["blocked"])
+          assert.deepStrictEqual(root.model()?.attempts, [
+            {
+              attempt: { _tag: "Link", href: "/people/1#bio", external: false },
+              label: "second"
+            },
+            {
+              attempt: { _tag: "Link", href: "/plain", external: false },
+              label: "second"
+            },
+            {
+              attempt: {
+                _tag: "Link",
+                href: "https://example.com/",
+                external: true
+              },
+              label: "second"
+            },
+            {
+              attempt: { _tag: "History", href: "/people/1", delta: -1 },
+              label: "second"
+            }
+          ])
+          const blocked = root.log().filter((entry) =>
+            entry._tag === "Update" && entry.source._tag === "Subscription" &&
+            entry.source.key === "@effect/ui/Router/blocked:\"draft\""
+          )
+          assert.strictEqual(blocked.length, 4)
+
+          // Going ahead: end the block, then follow the attempt.
+          root.send(GuardMessage.Clean())
+          yield* TestHost.settle
+          assert.isFalse(router.blocked())
+          assert.isFalse(yield* router.refuse("/plain", false))
+          history.go(-1)
+          yield* TestHost.settle
+          assert.strictEqual(root.model()?.route._tag, "Person")
+          assert.strictEqual(history.index(), 0)
+          assert.strictEqual(root.model()?.attempts.length, 4)
+        })
+      )
+    })
+
+    it.effect("goes ahead when the update ends the block and navigates", () => {
+      const { layer } = setup("/people/1")
+      return run(
+        layer,
+        Effect.gen(function*() {
+          const router = yield* Router.Router
+          const root = yield* TestHost.mount(Guard, Router.props(AppRoute))
+          yield* TestHost.settle
+          root.send(GuardMessage.Dirty({ label: "draft" }))
+          yield* TestHost.settle
+          assert.strictEqual(yield* router.navigate("/"), "blocked")
+          yield* TestHost.settle
+          const [stopped] = root.model()!.attempts
+          assert.deepStrictEqual(stopped?.attempt, {
+            _tag: "Link",
+            href: "/",
+            external: false
+          })
+          root.send(GuardMessage.Leave({ route: AppRoute.Home() }))
+          yield* TestHost.settle
+          assert.isFalse(router.blocked())
+          assert.deepStrictEqual(root.model()?.outcomes, ["navigated"])
+          assert.strictEqual(root.model()?.route._tag, "Home")
+        })
+      )
+    })
+  })
+
   it.effect("settles a navigation once the new page's Layer is built", () => {
     const { layer, settled } = setup()
     return run(

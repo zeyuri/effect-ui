@@ -965,6 +965,33 @@ as `Schema.Redacted(Schema.String)` in messages and Command args too, so the
 message log redacts it. The default `isEmpty` unwraps a `Redacted`, and a
 rule or the view reads it with `Redacted.value`.
 
+### Leaving with unsaved changes
+
+`Router.blocked(key)` in `subscriptions` holds the user on the page while
+the Model says so. Links aren't followed, navigation Commands return
+`"blocked"`, and the Router reverts Back and forward. To ask the user
+instead, give it `onAttempt`, which turns each stopped navigation into a
+message:
+
+```ts
+subscriptions: ;
+;(({ model }) => [
+  model.dirty && Router.blocked("note", {
+    onAttempt: (attempt) => EditorMessage.Blocked({ attempt })
+  })
+])
+```
+
+`attempt` is a `Router.BlockedNavigation`: a `Link`, with its `href` and
+whether it is `external`, or a `History` move, with its `href` and `delta`.
+With `onAttempt` the block also stops links the routes don't parse and links
+to other origins, which would otherwise load a new page. Keep `attempt` in
+the Model and show a dialog. When the user confirms, set `dirty` to false,
+which ends the block, and navigate in the same `update`: push the route
+`AppRoute.parse(href)` finds, `Router.Load` the href when it finds none, or
+send `Router.Back` for a `delta` of `-1`. While a block is held, BrowserRouter requests the
+browser’s native warning on reload or tab close.
+
 ### History restore
 
 Before the Router leaves a history entry, it saves the state of every mounted

@@ -19,7 +19,10 @@
  * message without scrolling to the top, announcing or moving focus. A `#hash`
  * link still scrolls to its target, even when it's the current hash, and a
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
- * root mounted inside a shadow root, open or closed.
+ * root mounted inside a shadow root, open or closed. While a `Router.blocked` given
+ * `onAttempt` holds, a link or GET form that would load a new page, to an
+ * href the routes don't parse or another origin, is cancelled instead and the
+ * block hears it.
  *
  * Once a navigation settles (the first flush after the root received it in
  * which no Layer build begun since is still pending), the router scrolls,
@@ -488,10 +491,22 @@ const make = (
         ? url.hash
         : undefined
     }
-    const follow = (event: Event, href: string | undefined) => {
-      if (href === undefined || Option.isNone(routes.parse(href))) return
-      event.preventDefault()
-      Effect.runSync(router.navigate(href))
+    /**
+     * Follows a link or GET form to `url` when the routes parse it. Anything else loads natively, unless a
+     * block that hears attempts stops it.
+     */
+    const follow = (event: Event, url: URL) => {
+      const href = local(url)
+      if (href !== undefined && Option.isSome(routes.parse(href))) {
+        event.preventDefault()
+        Effect.runSync(router.navigate(href))
+        return
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") return
+      const external = url.origin !== location.origin
+      if (Effect.runSync(router.refuse(href ?? url.href, external))) {
+        event.preventDefault()
+      }
     }
     /** The nearest anchor with an `href` on the event's path. */
     const anchorOf = (event: Event): Element | undefined =>
@@ -499,17 +514,20 @@ const make = (
         "localName" in node && (node as Element).localName === "a" &&
         (node as Element).hasAttribute("href")
       )
-    /** The href a click on `anchor` would follow, or undefined when the browser keeps it. */
-    const hrefOf = (anchor: Element): string | undefined => {
+    /** The URL a click on `anchor` loads in this window, or undefined for another window or a download. */
+    const urlOf = (anchor: Element): URL | undefined => {
       const targetAttribute = anchor.getAttribute("target")
       if (
         (targetAttribute !== null && targetAttribute !== "" &&
           targetAttribute !== "_self") ||
         anchor.hasAttribute("download")
       ) return undefined
-      const href = local(
-        new URL(anchor.getAttribute("href")!, document.baseURI)
-      )
+      return new URL(anchor.getAttribute("href")!, document.baseURI)
+    }
+    /** The href a click on `anchor` would follow, or undefined when the browser keeps it. */
+    const hrefOf = (anchor: Element): string | undefined => {
+      const url = urlOf(anchor)
+      const href = url === undefined ? undefined : local(url)
       return href === undefined || Option.isNone(routes.parse(href))
         ? undefined
         : href
@@ -523,7 +541,8 @@ const make = (
       if (anchor === undefined) return
       flushHistory()
       const seq = router.location().seq
-      follow(event, hrefOf(anchor))
+      const url = urlOf(anchor)
+      if (url !== undefined) follow(event, url)
       const next = router.location().seq
       // A click that starts no navigation must not replace a pending navigation's link.
       if (next !== seq) followed = { link: anchor, seq: next }
@@ -595,7 +614,7 @@ const make = (
       }
       url.search = search.toString()
       url.hash = ""
-      follow(event, local(url))
+      follow(event, url)
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {
