@@ -38,6 +38,42 @@ const Board = Html.component({
 
 const log = Locator.tag("output")
 
+/** Logs the pointer events each control gets, and shows elements drawn, hidden and empty in several ways. */
+const Gestures = Html.component({
+  name: "Gestures",
+  model: Schema.Array(Schema.String),
+  message: Schema.String
+}).make({
+  init: (): ReadonlyArray<string> => [],
+  update: ($, message) => [...$.model, message],
+  view: (h, log) =>
+    h.div(
+      h.button
+        .on("pointerdown", ({ pointerType }) => `down:${pointerType}`)
+        .on("click", ({ pointerType }) => `click:${pointerType}`)
+        .children("Press"),
+      h.p.on("dblclick", () => "double").on("click", () => "single").children(
+        "Word"
+      ),
+      h.p.on("dblclick", () => "only double").children("Double only"),
+      h.div.on("pointerenter", ({ x, y }) => `enter:${x},${y}`).children("Card"),
+      h.p.attr("hidden", "").children("Hidden attr"),
+      h.div.style({ display: "none" }).children(h.span("In display none")),
+      h.section.style({ visibility: "hidden" }).children(
+        h.span("In visibility hidden"),
+        h.span.style({ visibility: "visible" }).children("Shown again")
+      ),
+      h.details(h.summary("Summary"), h.p("Details body")),
+      h.dialog(h.p("Dialog body")),
+      h.dialog.popover("auto", true).children(h.p("Popover dialog")),
+      h.p.attr("aria-hidden", "true").children("Decorative"),
+      h.ul.attr("aria-label", "Empty list"),
+      h.ul.attr("aria-label", "Full list").children(h.li("One"), h.li("Two")),
+      h.div.attr("data-testid", "blank").children(h.span()),
+      h.output(log.join("|"))
+    )
+})
+
 describe("HtmlScene", () => {
   it.effect("drop goes to the innermost target that accepts the drag, and throws when none does", () =>
     Effect.gen(function*() {
@@ -74,6 +110,9 @@ describe("HtmlScene", () => {
       compositionEnd: (scene) => scene.compositionEnd(missing),
       keydown: (scene) => scene.keydown(missing, "a"),
       submit: (scene) => scene.submit(missing),
+      tap: (scene) => scene.tap(missing),
+      doubleClick: (scene) => scene.doubleClick(missing),
+      hover: (scene) => scene.hover(missing),
       focus: (scene) => scene.focus(missing),
       blur: (scene) => scene.blur(missing),
       drop: (scene) =>
@@ -401,6 +440,9 @@ describe("HtmlScene", () => {
       acceptEscape: false
     })
     scene.click("Ask")
+    for (const action of ["tap", "doubleClick", "hover"] as const) {
+      assert.throws(() => scene[action]("Remove"), /is inert/)
+    }
     assert.throws(
       () => scene.click("Remove"),
       /^HtmlScene\.click: text "Remove" is inert/
@@ -805,4 +847,101 @@ describe("HtmlScene", () => {
         slotScene.click("Move").expect(log).toHaveText("slot1-md")
       }))
   })
+
+  describe("gestures", () => {
+    it.effect("tap sends a click whose pointer is a finger", () =>
+      Effect.gen(function*() {
+        const scene = yield* HtmlScene.make(Gestures, {})
+        scene.tap("Press").click("Press").expect(log).toHaveText(
+          "down:touch|click:touch|down:mouse|click:mouse"
+        )
+      }))
+
+    it.effect("doubleClick sends two clicks and then dblclick, as one interaction", () =>
+      Effect.gen(function*() {
+        const scene = yield* HtmlScene.make(Gestures, {})
+        scene.doubleClick("Word").expect(log).toHaveText(
+          "single|single|double"
+        )
+          // No click handler: the dblclick alone is enough.
+          .doubleClick("Double only")
+          .expect(log).toHaveText("single|single|double|only double")
+        assert.throws(
+          () => HtmlScene.start(Gestures, {}).doubleClick("Card"),
+          /^HtmlScene\.doubleClick: nothing handles "click" or "dblclick" at text "Card"/
+        )
+      }))
+
+    it.effect("hover sends pointerenter at the origin", () =>
+      Effect.gen(function*() {
+        const scene = yield* HtmlScene.make(Gestures, {})
+        scene.hover("Card").expect(log).toHaveText("enter:0,0")
+      }))
+  })
+
+  it.effect("toBeVisible reads the attributes and inline styles that keep an element from being drawn", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(Gestures, {})
+      scene.expect(Locator.text("Press")).toBeVisible()
+        .expect(Locator.text("Shown again")).toBeVisible()
+        .expect(Locator.text("Summary")).toBeVisible()
+        // aria-hidden hides from assistive technology only.
+        .expect(Locator.text("Decorative")).toBeVisible()
+        .expect(Locator.text("Hidden attr")).toBeVisible(false)
+        .expect(Locator.text("In display none")).toBeVisible(false)
+        .expect(Locator.text("In visibility hidden")).toBeVisible(false)
+        .expect(Locator.text("Details body")).toBeVisible(false)
+        .expect(Locator.text("Dialog body")).toBeVisible(false)
+        .expect(Locator.text("Popover dialog")).toBeVisible()
+      const started = HtmlScene.start(Gestures, {})
+      assert.throws(
+        () => started.expect(Locator.text("In display none")).toBeVisible(),
+        /toBeVisible\(\): it is hidden: a <div> around it has display: none/
+      )
+      assert.throws(
+        () => started.expect(Locator.text("Press")).toBeVisible(false),
+        /toBeVisible\(false\): it is visible/
+      )
+    }))
+
+  it.effect("toBeEmpty wants no element and no text", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(Gestures, {})
+      scene.expect(HtmlLocator.role("list", { name: "Empty list" })).toBeEmpty()
+        .expect(HtmlLocator.role("list", { name: "Full list" })).toBeEmpty(
+          false
+        )
+        .expect(Locator.testId("blank")).toBeEmpty(false)
+        .expect(log).toBeEmpty()
+      const started = HtmlScene.start(Gestures, {})
+      assert.throws(
+        () => started.expect(Locator.testId("blank")).toBeEmpty(),
+        /toBeEmpty\(\): it holds 1 element/
+      )
+      assert.throws(
+        () => started.expect(Locator.text("Press")).toBeEmpty(),
+        /toBeEmpty\(\): its text is "Press"/
+      )
+    }))
+
+  it.effect("positional locators pick one match, and inside works in a pipe", () =>
+    Effect.gen(function*() {
+      const scene = yield* HtmlScene.make(Gestures, {})
+      const items = HtmlLocator.role("listitem")
+      scene.expect(items.pipe(Locator.first)).toHaveText("One")
+        .expect(items.pipe(Locator.last)).toHaveText("Two")
+        .expect(items.pipe(Locator.nth(1))).toHaveText("Two")
+        .expect(Locator.nth(items, -2)).toHaveText("One")
+        .expect(items.pipe(Locator.nth(2))).toBeAbsent()
+        .expect(
+          Locator.tag("li").pipe(
+            Locator.inside(HtmlLocator.role("list", { name: "Full list" })),
+            Locator.last
+          )
+        ).toHaveText("Two")
+      assert.strictEqual(
+        items.pipe(Locator.nth(1)).description,
+        "role \"listitem\" (nth 1)"
+      )
+    }))
 })

@@ -30,6 +30,8 @@
  * @stability experimental
  * @since 0.1.0
  */
+import { dual } from "effect/Function"
+import * as Pipeable from "effect/Pipeable"
 
 import { matcher, own } from "../internal/attrs.ts"
 
@@ -58,11 +60,15 @@ export interface Node {
 /**
  * Finds elements under a root, in document order.
  *
+ * **Details**
+ *
+ * Build one with `make`, which makes it pipeable.
+ *
  * @stability experimental
  * @category models
  * @since 0.1.0
  */
-export interface Locator {
+export interface Locator extends Pipeable.Pipeable {
   readonly description: string
   readonly all: <N extends Node>(root: N) => ReadonlyArray<N>
 }
@@ -132,13 +138,29 @@ const childElements = (node: Node): ReadonlyArray<Node> => {
   return out
 }
 
-const make = (
+const proto = {
+  pipe() {
+    return Pipeable.pipeArguments(this, arguments)
+  }
+}
+
+/**
+ * A locator from its description, used in failure messages, and the function
+ * that finds its matches under a root in document order.
+ *
+ * **When to use**
+ *
+ * Use to write a locator a vocabulary doesn't have. `HtmlLocator.role` is
+ * one built this way.
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
+ */
+export const make = (
   description: string,
   all: <N extends Node>(root: N) => ReadonlyArray<N>
-): Locator => ({
-  description,
-  all
-})
+): Locator => Object.assign(Object.create(proto), { description, all })
 
 const where = (description: string, keep: (node: Node) => boolean): Locator =>
   make(description, (root) => elements(root).filter(keep))
@@ -232,14 +254,7 @@ export const testId = (id: string): Locator =>
 export const tag = (tag: string): Locator =>
   where(`<${tag}>`, (node) => node.tag === tag)
 
-/**
- * What `locator` finds inside the elements `container` finds.
- *
- * @stability experimental
- * @category locators
- * @since 0.1.0
- */
-export const inside = (container: Locator, locator: Locator): Locator =>
+const insideOf = (container: Locator, locator: Locator): Locator =>
   make(`${locator.description} inside ${container.description}`, (root) => {
     const found = new Set<any>()
     for (const outer of container.all(root)) {
@@ -288,6 +303,97 @@ export const not = (locator: Locator): Locator =>
     const found = new Set<Node>(locator.all(root))
     return elements(root).filter((node) => !found.has(node))
   })
+
+/**
+ * What `locator` finds inside the elements `container` finds.
+ *
+ * **Details**
+ *
+ * Both forms take the container first: `inside(row, button)`, or
+ * `button.pipe(Locator.inside(row))`.
+ *
+ * **Example** (Both forms)
+ *
+ * ```ts import.meta.vitest
+ * import { Locator } from "@effect/ui/testing"
+ *
+ * const row = Locator.testId("row-2")
+ * const save = Locator.text("Save")
+ *
+ * Locator.inside(row, save).description // => 'text "Save" inside testId "row-2"'
+ * save.pipe(Locator.inside(row)).description // => 'text "Save" inside testId "row-2"'
+ * ```
+ *
+ * @stability experimental
+ * @category locators
+ * @since 0.1.0
+ */
+export const inside: {
+  (container: Locator): (locator: Locator) => Locator
+  (container: Locator, locator: Locator): Locator
+} = function(this: unknown, container: Locator, locator?: Locator) {
+  return arguments.length === 1
+    ? (locator: Locator) => insideOf(container, locator)
+    : insideOf(container, locator!)
+} as any
+
+/**
+ * The match of `locator` at `index` in document order, counting from `0`.
+ * A negative `index` counts from the end, so `-1` is the last. It matches
+ * nothing when there are too few matches.
+ *
+ * **Example** (The second row's button)
+ *
+ * ```ts import.meta.vitest
+ * import { Locator } from "@effect/ui/testing"
+ *
+ * const tree = {
+ *   tag: "ul",
+ *   children: ["a", "b", "c"].map((id) => ({ tag: "li", attrs: { "data-testid": id } }))
+ * }
+ *
+ * Locator.get(tree, Locator.tag("li").pipe(Locator.nth(1))).attrs?.["data-testid"] // => "b"
+ * Locator.get(tree, Locator.nth(Locator.tag("li"), -1)).attrs?.["data-testid"] // => "c"
+ * Locator.query(tree, Locator.tag("li").pipe(Locator.nth(3))) // => undefined
+ * ```
+ *
+ * @stability experimental
+ * @category locators
+ * @since 0.1.0
+ */
+export const nth: {
+  (index: number): (self: Locator) => Locator
+  (self: Locator, index: number): Locator
+} = dual(
+  2,
+  (self: Locator, index: number): Locator =>
+    make(`${self.description} (nth ${index})`, (root) => {
+      const found = self.all(root).at(index)
+      return found === undefined ? [] : [found]
+    })
+)
+
+/**
+ * The first match of `locator` in document order, or nothing when it has
+ * none.
+ *
+ * @stability experimental
+ * @category locators
+ * @since 0.1.0
+ */
+export const first = (self: Locator): Locator =>
+  make(`${self.description} (first)`, (root) => self.all(root).slice(0, 1))
+
+/**
+ * The last match of `locator` in document order, or nothing when it has
+ * none.
+ *
+ * @stability experimental
+ * @category locators
+ * @since 0.1.0
+ */
+export const last = (self: Locator): Locator =>
+  make(`${self.description} (last)`, (root) => self.all(root).slice(-1))
 
 /**
  * Every match, in document order.

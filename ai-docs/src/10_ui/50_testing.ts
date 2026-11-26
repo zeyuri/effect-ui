@@ -299,7 +299,10 @@ describe("NotesIndex", () => {
         data: { "application/x-note": note.id }
       })
       assert.isTrue(s.defaultPrevented)
-      s.expect(Locator.inside(pinned, Locator.tag("li"))).toHaveText(note.title)
+      // Locators pipe: `inside` narrows to the pinned list, and `first`,
+      // `last` or `nth(i)` pick one match by its place in the list.
+      s.expect(Locator.tag("li").pipe(Locator.inside(pinned), Locator.first))
+        .toHaveText(note.title)
       // A step that throws is asserted on a `start` cursor, which has no end check.
       const refused = HtmlScene.start(NotesIndexNoDeps, {}).loaded("notes", [
         note

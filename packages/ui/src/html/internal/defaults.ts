@@ -647,9 +647,63 @@ const declarations = (style = ""): Record<string, string> => {
 const styleProperty = (name: string): string =>
   name.includes("-") ? written(name) : cssProperty(name)
 
+/** What keeps `node` from being drawn, read from it and the elements around it, or undefined when nothing does. */
+const hiddenBy = (
+  root: Locator.Node,
+  node: Locator.Node
+): string | undefined => {
+  // The node first, then each element around it.
+  const path = [...(pathIn(root, node) ?? [node])].reverse().filter((at) =>
+    at.tag !== undefined
+  )
+  let visibility: string | undefined
+  for (let i = 0; i < path.length; i++) {
+    const at = path[i]!
+    const own = at === node
+    const what = own ? "it" : `a <${at.tag}> around it`
+    if (at.attrs?.hidden !== undefined) return `${what} has "hidden"`
+    if (at.tag === "template") return `${what} is a <template>`
+    if (
+      at.tag === "input" && at.attrs?.type?.toLowerCase() === "hidden"
+    ) return `${what} is a hidden input`
+    if (
+      at.tag === "dialog" && HtmlLocator.dialogState(at) === "closed" &&
+      !(at.attrs?.popover !== undefined &&
+        HtmlLocator.popoverState(at) === "open")
+    ) {
+      return `${what} is a closed <dialog>`
+    }
+    if (
+      at.attrs?.popover !== undefined && at.tag !== "dialog" &&
+      HtmlLocator.popoverState(at) === "closed"
+    ) return `${what} is a popover that isn't showing`
+    if (
+      at.tag === "details" && !own && path[i - 1]?.tag !== "summary" &&
+      at.attrs?.open === undefined && at.props?.open !== true
+    ) return "it is in a closed <details>"
+    const style = declarations(at.attrs?.style)
+    if (
+      style.display?.replace(/\s*!\s*important$/i, "").toLowerCase() === "none"
+    ) {
+      return `${what} has display: none`
+    }
+    visibility ??= style.visibility?.replace(/\s*!\s*important$/i, "")
+      .toLowerCase()
+  }
+  return visibility === "hidden" || visibility === "collapse"
+    ? `it has visibility: ${visibility}`
+    : undefined
+}
+
 /** @internal */
 export const matchers = {
   ...scene.matchers,
+  toBeVisible: (expected = true) =>
+    scene.single((node, root) => {
+      const hidden = hiddenBy(root, node)
+      if ((hidden === undefined) === expected) return undefined
+      return hidden === undefined ? "it is visible" : `it is hidden: ${hidden}`
+    }),
   toHaveValue: (expected: string) =>
     scene.single((node) => {
       const value = HtmlLocator.value(node)
