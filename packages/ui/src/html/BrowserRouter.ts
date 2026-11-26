@@ -152,6 +152,12 @@ export interface Options {
   readonly warnOnUnload?: boolean | undefined
   /** The window to run in. Defaults to the global `window`. */
   readonly window?: Window | undefined
+  /**
+   * Which components history restore saves into `history.state`: `"all"`,
+   * the default, or `"declared"`, only those that set `restore`. See
+   * `Router.Options`.
+   */
+  readonly restore?: "all" | "declared" | undefined
 }
 
 /**
@@ -414,6 +420,7 @@ const make = (
     const routerLayer = Router.make({
       routes,
       history: browserHistory,
+      restore: options.restore,
       throttle: {
         interval: replaceInterval,
         flushOn: (flush) => {

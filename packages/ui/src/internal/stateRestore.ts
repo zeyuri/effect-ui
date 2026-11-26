@@ -36,6 +36,8 @@ export interface Options {
   readonly rootPath: string
   readonly entry: () => Saved | undefined
   readonly restore: (path: string) => services.PageState | undefined
+  /** `"declared"`: a component that doesn't set `restore` is treated as `restore: false`. */
+  readonly mode?: "all" | "declared" | undefined
   readonly onEncodeFailure?:
     | ((inst: Kernel.Instance, cause: Cause.Cause<SchemaIssue.Issue>) => void)
     | undefined
@@ -148,6 +150,18 @@ export const make = (options: Options): StateRestore => {
     restore: restoreAt,
     rootPath
   } = options
+  /** A component's `restore` under the mode: `false`, a function, or `undefined` for the whole Model. */
+  const restoreOf = (
+    definition:
+      | { readonly restore?: Component.Any["definition"]["restore"] }
+      | undefined
+  ): false | ((model: any, props: any) => unknown) | undefined => {
+    const restore = definition?.restore
+    if (restore === undefined) {
+      return options.mode === "declared" ? false : undefined
+    }
+    return restore === true ? undefined : restore
+  }
   const restored = new WeakSet<Kernel.Instance>()
   const write = (
     inst: Kernel.Instance,
@@ -177,7 +191,7 @@ export const make = (options: Options): StateRestore => {
   }
   const save = (inst: Kernel.Instance, out: Saved) => {
     const component = inst.component as unknown as Component.Any
-    const restore = component.definition.restore
+    const restore = restoreOf(component.definition)
     if (restore === false) return
     let model = inst.model
     if (restore !== undefined) {
@@ -278,7 +292,7 @@ export const make = (options: Options): StateRestore => {
     }
     const component = lazy.componentOf(view.component)
     if (component === undefined) return
-    const restore = component.definition.restore
+    const restore = restoreOf(component.definition)
     const state = saved[path]
     if (state === undefined || restore === false) return
     const found = { state, reported: reported?.[path] }
@@ -317,7 +331,7 @@ export const make = (options: Options): StateRestore => {
   const hold: StateRestore["hold"] = (owner, rec, at, resolved) => {
     const view = rec.v as View.Child<any, any>
     const component = resolved as unknown as Component.Any
-    if (lazy.isLazy(component) || component.definition?.restore === false) {
+    if (lazy.isLazy(component) || restoreOf(component.definition) === false) {
       return false
     }
     const path = (view.alive === undefined && at || owner.path) + "/" +
@@ -376,7 +390,7 @@ export const make = (options: Options): StateRestore => {
       claim(inst, own === undefined ? popped : own["~kept"] as Saved)
       const held = taken.get(inst.path)
       taken.delete(inst.path)
-      if (adopted === true || component.definition.restore === false) {
+      if (adopted === true || restoreOf(component.definition) === false) {
         return first
       }
       const found = held !== undefined

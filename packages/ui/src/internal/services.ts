@@ -94,6 +94,11 @@ export interface RootHooks {
   readonly attach: (root: RootHandle) => () => void
   readonly afterFlush: (root: RootHandle, info: FlushInfo) => void
   readonly restore: (path: string) => PageState | undefined
+  /**
+   * Which components history restore saves and restores: `"all"`, each that doesn't set
+   * `restore: false`, or `"declared"`, only those that set `restore`. Left out, `"all"`.
+   */
+  readonly restoreMode?: "all" | "declared" | undefined
   readonly entry: () => Record<string, unknown> | undefined
   /**
    * Registers an instance's `Router.prefetch` declaration. The returned function unregisters it. The

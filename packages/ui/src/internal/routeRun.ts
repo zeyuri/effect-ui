@@ -66,6 +66,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     rootPath: root.path,
     entry: hooks.entry,
     restore: hooks.restore,
+    mode: hooks.restoreMode,
     onEncodeFailure: (inst, cause) => warnUnencoded(inst, ctx, cause),
     onAsyncEncode: (inst) => {
       warnOnce(

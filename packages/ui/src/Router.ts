@@ -1246,9 +1246,10 @@ export interface Options {
    * Saves each entry's state when the Router leaves it and restores it on
    * back and forward. Defaults to `true`. Turn it off for a host that keeps
    * the pages of earlier entries mounted, such as a native screen stack,
-   * where nothing would read the saves.
+   * where nothing would read the saves. Use "declared" to save only components
+   * with a restore declaration. "all" and true save all eligible components.
    */
-  readonly restore?: boolean | undefined
+  readonly restore?: boolean | "all" | "declared" | undefined
   /**
    * Throttles the replaces that stay on the page, such as a `patchSearch` per
    * keystroke, to stay under the browser's rate limit on history calls. The
@@ -1261,6 +1262,7 @@ export interface Options {
     readonly interval: Duration.Input
     readonly flushOn?: ((flush: () => void) => () => void) | undefined
   } | undefined
+
 }
 
 /**
@@ -2065,6 +2067,7 @@ const build = (
         }
       },
       entry: () => restoring,
+      restoreMode: options.restore === "declared" ? "declared" : "all",
       prefetch: (runtime, inst, declared) =>
         prefetchWalk.declare(
           declare,
@@ -2293,12 +2296,15 @@ export const memory = (options: {
   readonly routes: Route.AnyUnion
   readonly url?: string | undefined
   readonly history?: History | undefined
+  /** Which components history restore saves: see `Options.restore`. */
+  readonly restore?: "all" | "declared" | undefined
 }): Layer.Layer<Services> =>
   Layer.unwrap(
     Effect.sync(() =>
       make({
         routes: options.routes,
-        history: options.history ?? memoryHistory(options.url ?? "/")
+        history: options.history ?? memoryHistory(options.url ?? "/"),
+        restore: options.restore
       })
     )
   )
