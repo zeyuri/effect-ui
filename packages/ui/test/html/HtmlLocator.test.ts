@@ -3,7 +3,7 @@ import type { Html } from "@effect/ui/html"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator, Scene, TestHost } from "@effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, pipe } from "effect"
 import { Confirm } from "./fixtures/confirm.ts"
 import { Menu } from "./fixtures/popover.ts"
 import { TodoApp, TodoAppMessage, TodoItem } from "./fixtures/todos.ts"
@@ -16,6 +16,16 @@ const el = (
 const text = (text: string): Locator.Node => ({ text })
 
 describe("HtmlLocator", () => {
+  it("scopes a piped locator to its container", () => {
+    const button = el("button")
+    const tree = el("div", {}, el("button"), el("form", {}, button))
+    const scoped = pipe(
+      Locator.tag("button"),
+      Locator.inside(Locator.tag("form"))
+    )
+    expect(Locator.get(tree, scoped)).toBe(button)
+  })
+
   describe("roles", () => {
     it("come from tags, types and attributes", () => {
       const tree = el(

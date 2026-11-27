@@ -234,21 +234,32 @@ export const tag = (tag: string): Locator =>
 
 /**
  * What `locator` finds inside the elements `container` finds.
+ * Use `pipe(locator, Locator.inside(container))` to scope a locator in a pipe.
  *
  * @stability experimental
  * @category locators
  * @since 0.1.0
  */
-export const inside = (container: Locator, locator: Locator): Locator =>
-  make(`${locator.description} inside ${container.description}`, (root) => {
-    const found = new Set<any>()
-    for (const outer of container.all(root)) {
-      for (const node of locator.all(outer)) {
-        if (node !== outer) found.add(node)
+export function inside(container: Locator): (locator: Locator) => Locator
+export function inside(container: Locator, locator: Locator): Locator
+export function inside(
+  container: Locator,
+  locator?: Locator
+): Locator | ((locator: Locator) => Locator) {
+  if (locator === undefined) return (locator) => inside(container, locator)
+  return make(
+    `${locator.description} inside ${container.description}`,
+    (root) => {
+      const found = new Set<any>()
+      for (const outer of container.all(root)) {
+        for (const node of locator.all(outer)) {
+          if (node !== outer) found.add(node)
+        }
       }
+      return elements(root).filter((node) => found.has(node))
     }
-    return elements(root).filter((node) => found.has(node))
-  })
+  )
+}
 
 /**
  * Elements every locator finds.
