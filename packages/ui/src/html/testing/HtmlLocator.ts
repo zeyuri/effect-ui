@@ -764,13 +764,11 @@ export const nameOf: {
  * @category locators
  * @since 0.1.0
  */
-export const role = (
-  role: AriaRole,
-  options?: RoleOptions
-): Locator.Locator => ({
-  description: describeOptions(role, options),
-  all: (root) => select(buildIndex(root), role, options)
-})
+export const role = (role: AriaRole, options?: RoleOptions): Locator.Locator =>
+  Locator.make(
+    describeOptions(role, options),
+    (root) => select(buildIndex(root), role, options)
+  )
 
 // ---------------------------------------------------------------------------
 // acting on the DOM
@@ -809,9 +807,9 @@ export const label = (
 ): Locator.Locator => {
   const matches = (label: string) =>
     options?.exact === false ? label.includes(text) : label.trim() === text
-  return {
-    description: `label ${JSON.stringify(text)}`,
-    all: <N extends Locator.Node>(root: N): ReadonlyArray<N> => {
+  return Locator.make(
+    `label ${JSON.stringify(text)}`,
+    <N extends Locator.Node>(root: N): ReadonlyArray<N> => {
       const all = Locator.elements(root)
       const byId = new Map(
         all.flatMap((node) => {
@@ -846,7 +844,7 @@ export const label = (
       }
       return all.filter((node) => found.has(node))
     }
-  }
+  )
 }
 
 const labelable: ReadonlySet<string> = new Set([

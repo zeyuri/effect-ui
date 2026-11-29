@@ -131,6 +131,22 @@ export interface Expect<S> extends Scene.Expect<S> {
       }
       & { readonly [name: `${string}-${string}`]: string | RegExp | false }
   ): S
+  /**
+   * Asserts that the element is drawn, or isn't with `false`, as far as the
+   * view says.
+   *
+   * **Details**
+   *
+   * An element isn't drawn when it or an element around it has the
+   * `hidden` attribute, is a closed `dialog` or a popover that isn't
+   * showing, a `template` or an `<input type="hidden">`, sits in a closed
+   * `details` outside its `summary`, or has `display: none` in its inline
+   * style. `visibility: hidden` hides it too, unless an element closer to it
+   * sets `visibility: visible`. Classes and stylesheets aren't read, and
+   * `aria-hidden` hides an element from assistive technology only, so it
+   * doesn't count. Exactly one element must match.
+   */
+  toBeVisible(visible?: boolean): S
 }
 
 // The same union as `Scene.ts`'s.
@@ -198,6 +214,36 @@ export interface Steps<C extends AnyComponent, Parts = never>
    * produced a message.
    */
   click(target: string | Locator.Locator): this
+  /**
+   * Taps the one element `target` matches with a finger: `click` with
+   * `pointerType: "touch"` in its pointer events and click. A string means
+   * `Locator.text(target)`.
+   * Throws when the target is inert.
+   */
+  tap(target: string | Locator.Locator): this
+  /**
+   * Double-clicks the one element `target` matches, as a browser does: two
+   * clicks, each as `click` sends it with its defaults, then `dblclick`. A
+   * string means `Locator.text(target)`.
+   *
+   * **Details**
+   *
+   * The second click and the `dblclick` go to the element as the click
+   * before left it, so a first click that removes or disables it ends the
+   * step. It is one interaction: it throws when nothing handles any of its
+   * events, and it is ignored when none produced a message.
+   * `defaultPrevented` is `true` when a `click`, a default or the
+   * `dblclick` was cancelled.
+   * Throws when the target is inert.
+   */
+  doubleClick(target: string | Locator.Locator): this
+  /**
+   * Moves the mouse onto the one element `target` matches: sends
+   * `pointerenter` at the origin. A string means `Locator.text(target)`.
+   * `fire(locator, "mouseleave", { x, y })` moves it off.
+   * Throws when the target is inert.
+   */
+  hover(target: string | Locator.Locator): this
   /**
    * Sets a field's value as typing does: sends `input` with `value`. An
    * `input` also sends its current `checked`. `details` sets `composing`,
@@ -392,6 +438,8 @@ const ancestry = (
   node: Locator.Node
 ) => engine.ancestry(state, node) as ReadonlyArray<Locator.Node>
 
+const touch: Html.PointerPayload = { ...internal.pointer, pointerType: "touch" }
+
 class StepsImpl extends internal.SceneCursor {
   protected override findOne(
     state: engine.State<any, any, any, any>,
@@ -408,14 +456,37 @@ class StepsImpl extends internal.SceneCursor {
     return node
   }
   override click(target: string | Locator.Locator): this {
+    return this.press("click", target, internal.pointer, false)
+  }
+  tap(target: string | Locator.Locator): this {
+    return this.press("tap", target, touch, false)
+  }
+  doubleClick(target: string | Locator.Locator): this {
+    return this.press("doubleClick", target, internal.pointer, true)
+  }
+  hover(target: string | Locator.Locator): this {
+    return this.one(
+      "hover",
+      typeof target === "string" ? Locator.text(target) : target,
+      "pointerenter",
+      () => internal.pointer
+    )
+  }
+  /** One click, as `click` describes, with `pointer` in each event; with `double`, two and then `dblclick`. */
+  private press(
+    name: string,
+    target: string | Locator.Locator,
+    pointer: Html.PointerPayload,
+    double: boolean
+  ): this {
     const locator = typeof target === "string" ? Locator.text(target) : target
     let prevented = false
     let handled = false
     return this.act(
-      "click",
+      name,
       "message",
       (state) => {
-        const step = this.name("click")
+        const step = this.name(name)
         const description = locator.description
         let out = state
         let reached = false
@@ -424,13 +495,16 @@ class StepsImpl extends internal.SceneCursor {
         const send = (
           node: Locator.Node,
           event: string,
-          payload: unknown = internal.pointer,
+          payload: unknown = pointer,
           at = description
         ): boolean => {
           const fired = engine.tryFireNode(out, node, event, payload, step, at)
           if (fired === undefined) return false
           if ("error" in fired) {
-            if (childOnly === undefined || event === "click") {
+            if (
+              childOnly === undefined || event === "click" ||
+              event === "dblclick"
+            ) {
               childOnly = fired.error
             }
           } else {
@@ -453,17 +527,24 @@ class StepsImpl extends internal.SceneCursor {
             ? undefined
             : now
         }
-        const run = (): void => {
-          const found = this.findOne(state, locator, "click")
-          if (defaults.isClickDisabled(pathOf(found))) {
-            throw new Error(`${step}: ${description} is disabled`)
-          }
+        /**
+         * One click on `found`, an element of the view `start`. Returns the element the `click` went to and
+         * the view it was in, or undefined when the press removed or disabled it.
+         */
+        const once = (
+          start: Locator.Node,
+          found: Locator.Node
+        ):
+          | { readonly node: Locator.Node; readonly root: Locator.Node }
+          | undefined =>
+        {
+          captured = undefined
           const skipMouse = send(found, "pointerdown")
           if (!skipMouse) {
-            const held = enabled(state.root, found)
+            const held = enabled(start, found)
             if (held !== undefined) send(held, "mousedown", internal.mouse)
           }
-          const pressed = enabled(state.root, captured ?? found)
+          const pressed = enabled(start, captured ?? found)
           if (pressed === undefined) return
           const root = out.root
           const plan = defaults.planClickDefaults(
@@ -482,14 +563,19 @@ class StepsImpl extends internal.SceneCursor {
           if (released === undefined) return
           const clicked = out.root
           const label = defaults.activatedLabel(clicked, pathOf(released))
-          prevented = send(released, "click")
-          if (prevented) return
-          if (label === undefined) return apply(root, plan)
+          const result = { node: released, root: clicked }
+          const cancelled = send(released, "click")
+          prevented ||= cancelled
+          if (cancelled) return result
+          if (label === undefined) {
+            apply(root, plan)
+            return result
+          }
           // The label's click may have changed its control.
           const now = follow(clicked, label, out)
           const at = out.root
           const forwarded = now && defaults.labelledClick(at, now, description)
-          if (forwarded === undefined) return
+          if (forwarded === undefined) return result
           if (
             send(
               forwarded.node,
@@ -500,6 +586,7 @@ class StepsImpl extends internal.SceneCursor {
           ) {
             prevented = true
           } else apply(at, forwarded.plan)
+          return result
         }
         const apply = (
           root: Locator.Node,
@@ -522,10 +609,27 @@ class StepsImpl extends internal.SceneCursor {
             }
           }
         }
+        const run = (): void => {
+          const found = this.findOne(state, locator, name)
+          if (defaults.isClickDisabled(pathOf(found))) {
+            throw new Error(`${step}: ${description} is disabled`)
+          }
+          const first = once(state.root, found)
+          if (!double || first === undefined) return
+          const again = enabled(first.root, first.node)
+          if (again === undefined) return
+          const second = once(out.root, again)
+          if (second === undefined) return
+          const last = enabled(second.root, second.node)
+          if (last !== undefined && send(last, "dblclick")) prevented = true
+        }
         run()
         if (!reached) {
           throw new Error(
-            childOnly ?? `${step}: nothing handles "click" at ${description}`
+            childOnly ??
+              `${step}: nothing handles ${
+                double ? "\"click\" or \"dblclick\"" : "\"click\""
+              } at ${description}`
           )
         }
         return out

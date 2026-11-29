@@ -122,6 +122,17 @@ export const matchers = {
     nodes.length === 0 ? undefined : `${nodes.length} elements match`,
   toHaveCount: (count: number): Matcher => (nodes) =>
     nodes.length === count ? undefined : `${nodes.length} elements match`,
+  toBeEmpty: (expected = true): Matcher =>
+    single((node) => {
+      const inner = Locator.elements(node).length - 1
+      const text = Locator.textOf(node)
+      if ((inner === 0 && text === "") === expected) return undefined
+      return inner > 0
+        ? `it holds ${inner} ${inner === 1 ? "element" : "elements"}`
+        : text !== ""
+        ? `its text is ${JSON.stringify(text)}`
+        : "it is empty"
+    }),
   toHaveText: (expected: string | RegExp): Matcher =>
     single((node) => {
       const text = Locator.textOf(node).replace(/\s+/g, " ").trim()

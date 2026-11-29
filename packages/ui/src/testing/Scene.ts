@@ -175,6 +175,12 @@ export interface Expect<S> {
   ): S
   /** Asserts that exactly `count` elements match. */
   toHaveCount(count: number): S
+  /**
+   * Asserts that exactly one element matches and that it holds no element
+   * and no text, not even whitespace, or that it holds something with
+   * `false`.
+   */
+  toBeEmpty(empty?: boolean): S
 }
 
 /** The events a child emits: a component's, a headless component's, a lazy component's or a feature's. */
