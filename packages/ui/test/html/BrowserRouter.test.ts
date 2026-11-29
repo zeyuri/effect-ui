@@ -285,6 +285,58 @@ const clickReporting = (element: Element, init?: MouseEventInit) => {
 
 const homeRoute = AppRoute.Home()
 
+const GuardRoute = Route.union({
+  Edit: Route.make("/edit"),
+  Other: Route.make("/other")
+})
+const GuardMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: GuardRoute },
+  Blocked: { attempt: Router.BlockedNavigation }
+})
+/** A root that always blocks and keeps each navigation the block stops. */
+const Guard = Html.component({
+  name: "Guard",
+  props: Schema.Struct({ route: GuardRoute }),
+  model: Schema.Struct({
+    route: GuardRoute,
+    attempts: Schema.Array(Router.BlockedNavigation)
+  }),
+  message: GuardMessage
+}).make({
+  init: ($) => ({ route: $.props.route, attempts: [] }),
+  update: ($, message) =>
+    GuardMessage.match(message, {
+      ChangedRoute: ({ route }) => ({ ...$.model, route }),
+      Blocked: ({ attempt }) => ({
+        ...$.model,
+        attempts: [...$.model.attempts, attempt]
+      })
+    }),
+  subscriptions: ({ model }) => [
+    Router.subscription(
+      GuardRoute,
+      model.route,
+      (route) => GuardMessage.ChangedRoute({ route })
+    ),
+    Router.blocked("draft", {
+      onAttempt: (attempt) => GuardMessage.Blocked({ attempt })
+    })
+  ],
+  view: (h) =>
+    h.nav(
+      h.a.attr("href", "/other").children("Other"),
+      h.a.attr("href", "/plain?x=1").children("Plain"),
+      h.a.attr("href", "https://example.com/away").children("Away"),
+      h.a.attr("href", "mailto:ada@example.com").children("Mail"),
+      h.a.attrs({ href: "/plain", target: "_blank" }).children("New tab"),
+      h.form.attrs({
+        method: "get",
+        action: "https://example.com/search",
+        "aria-label": "Away search"
+      }).children(h.input.attrs({ name: "q", value: "ada" }))
+    )
+})
+
 /** Prerenders `component` at Home as a hash-routing shell. The `#` base lasts for the Scope. */
 const hashShell = Effect.fnUntraced(function*(component: typeof App) {
   AppRoute.setBase("#")
@@ -879,6 +931,43 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const { router } = yield* start("/people/1#late")
       yield* router.navigate("/people/1#other")
       expect(disconnect).toHaveBeenCalled()
+    }).pipe(Effect.scoped))
+
+  it.effect("stops every link that leaves the page while a block hears it, and tells the app", () =>
+    Effect.gen(function*() {
+      window.history.replaceState(null, "", "/edit")
+      const app = yield* container
+      const context = yield* Layer.build(
+        BrowserRouter.layer({ routes: GuardRoute })
+      )
+      const root = yield* Effect.flatMap(
+        Router.currentRoute(GuardRoute),
+        (route) => BrowserHost.mountEffect(Guard, { route }, app)
+      ).pipe(Effect.provideContext(context))
+      yield* tick
+
+      expect(clickReporting(link(app, "Other"))).toBe(true)
+      expect(clickReporting(link(app, "Plain"))).toBe(true)
+      expect(clickReporting(link(app, "Away"))).toBe(true)
+      // Not a page load, another window, or a click with a modifier: the browser keeps them.
+      expect(clickReporting(link(app, "Mail"))).toBe(false)
+      expect(clickReporting(link(app, "New tab"))).toBe(false)
+      expect(clickReporting(link(app, "Other"), { metaKey: true })).toBe(false)
+      expect(submitForm(app, "Away search")).toBe(true)
+      yield* tick
+
+      expect(window.location.pathname).toBe("/edit")
+      expect(root.model()?.route._tag).toBe("Edit")
+      expect(root.model()?.attempts).toEqual([
+        { _tag: "Link", href: "/other", external: false },
+        { _tag: "Link", href: "/plain?x=1", external: false },
+        { _tag: "Link", href: "https://example.com/away", external: true },
+        {
+          _tag: "Link",
+          href: "https://example.com/search?q=ada",
+          external: true
+        }
+      ])
     }).pipe(Effect.scoped))
 
   it.effect("ignores links and reverts back and forward while blocked", () =>
