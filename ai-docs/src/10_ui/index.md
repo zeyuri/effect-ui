@@ -1025,6 +1025,21 @@ In `@effect/ui-kit`, `Tooltip`, `TooltipProvider`, `ToastProvider`,
 a consumer's `open` field or active tab still restores. A page that wants its dialog closed
 after Back clears that field in its own `restore`.
 
+An app whose screens hold text that must not reach `history.state`, such as
+chat messages, can turn the default around for the whole app. Give the Router
+`restore: "declared"`:
+
+```ts
+BrowserRouter.layer({ routes: AppRoute, restore: "declared" })
+```
+
+Then only components that set `restore` are saved: `restore: true` saves
+the Model and query results, and a function saves what it returns. Every
+other component starts from `init` after Back, forward and a reload, even
+from an entry an older build saved it in, so a new screen stays out of
+history until it asks to be saved. `Router.make` and `Router.memory` take the
+same option.
+
 ### Organizing an app
 
 The examples below are one notes app. Each example is an entry module, for

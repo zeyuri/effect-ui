@@ -451,3 +451,155 @@ describe("restore", () => {
       }).pipe(Effect.provide(TestHost.layer()))
   )
 })
+
+describe("restore: \"declared\"", () => {
+  const TallyMessage = UiSchema.TaggedEnum({ Clicked: {} })
+  /** A button that counts its clicks, with the given `restore`. */
+  const tally = (
+    name: string,
+    restore?: boolean | ((count: number) => number)
+  ) =>
+    Component.define({
+      name,
+      model: Schema.Number,
+      message: TallyMessage,
+      restore
+    }).make({
+      init: () => 0,
+      update: ($) => $.model + 1,
+      view: (h, count) =>
+        h.el("button").on("click", TallyMessage.Clicked()).children(
+          `${name} ${count}`
+        )
+    })
+  const Draft = tally("draft")
+  const Opted = tally("opted", true)
+  const Halved = tally("halved", (count) => count / 2)
+
+  const Tallies = Component.define({
+    name: "Tallies",
+    model: Schema.Null,
+    message: Schema.Never
+  }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      h.el(
+        "main",
+        Draft(h, { key: "draft" }),
+        Opted(h, { key: "opted" }),
+        Halved(h, { key: "halved" })
+      )
+  })
+
+  const TalliesApp = Component.define({
+    name: "TalliesApp",
+    props: Schema.Struct({ route: AppRoute }),
+    model: AppRoute,
+    message: AppMessage
+  }).make({
+    init: ($) => $.props.route,
+    update: ($, message) =>
+      AppMessage.match(message, {
+        ChangedRoute: (changed) => changed.route,
+        Go: ({ route: next }) =>
+          $.run(
+            Router.push(AppRoute, next).pipe(
+              Command.map(() => AppMessage.Navigated())
+            )
+          ),
+        Navigated: () => $.model
+      }),
+    subscriptions: ({ model: route }) => [
+      Router.subscription(
+        AppRoute,
+        route,
+        (next) => AppMessage.ChangedRoute({ route: next })
+      )
+    ],
+    view: (h, route) =>
+      h.el(
+        "div",
+        h.el("button").on("click", AppMessage.Go({ route: AppRoute.Home() }))
+          .children("Home"),
+        AppRoute.match(route, {
+          Home: () => h.el("h1", "Home"),
+          Page: () => Tallies(h, { key: "page" })
+        })
+      )
+  })
+
+  const tallies = (root: TestHost.TestRoot<unknown, never, unknown>) =>
+    ["draft", "opted", "halved"].map((name) => buttonText(root, name))
+
+  /** Clicks each tally twice, leaves the page and comes back: the tallies as Back shows them. */
+  const leaveAndReturn = Effect.fnUntraced(
+    function*(history: Router.History) {
+      const root = yield* TestHost.mount(TalliesApp, Router.props(AppRoute))
+      yield* TestHost.settle
+      for (const name of ["draft", "opted", "halved"]) {
+        for (const count of [0, 1]) {
+          click(root, `${name} ${count}`)
+          yield* TestHost.settle
+        }
+      }
+      click(root, "Home")
+      yield* TestHost.settle
+      history.go(-1)
+      yield* TestHost.settle
+      return tallies(root)
+    }
+  )
+
+  it.effect("saves only the components that set restore", () =>
+    Effect.gen(function*() {
+      const history = Router.memoryHistory("/page")
+      const shown = yield* leaveAndReturn(history).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Router.make({ routes: AppRoute, history, restore: "declared" })
+        )
+      )
+      assert.deepStrictEqual(shown, ["draft 0", "opted 2", "halved 1"])
+      assert.notInclude(
+        JSON.stringify(history.current().state),
+        "/draft[draft]"
+      )
+      assert.include(JSON.stringify(history.current().state), "/opted[opted]")
+    }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("saves every component by default", () =>
+    Effect.gen(function*() {
+      const history = Router.memoryHistory("/page")
+      const shown = yield* leaveAndReturn(history).pipe(
+        Effect.scoped,
+        Effect.provide(Router.make({ routes: AppRoute, history }))
+      )
+      assert.deepStrictEqual(shown, ["draft 2", "opted 2", "halved 1"])
+    }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("ignores what an entry saved of an undeclared component after a reload", () =>
+    Effect.gen(function*() {
+      const history = Router.memoryHistory("/page")
+      // A build that saved everything leaves the page, then goes back to it.
+      yield* leaveAndReturn(history).pipe(
+        Effect.scoped,
+        Effect.provide(Router.make({ routes: AppRoute, history }))
+      )
+      // A reload on that entry, with the Router declared.
+      yield* Effect.gen(function*() {
+        const root = yield* TestHost.mount(TalliesApp, Router.props(AppRoute))
+        yield* TestHost.settle
+        assert.deepStrictEqual(tallies(root), [
+          "draft 0",
+          "opted 2",
+          "halved 1"
+        ])
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Router.make({ routes: AppRoute, history, restore: "declared" })
+        )
+      )
+    }).pipe(Effect.provide(TestHost.layer())))
+})

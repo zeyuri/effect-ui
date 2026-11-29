@@ -2805,8 +2805,14 @@ export interface Definition<
   readonly collects: SharesCollects<Msg, Rp> | undefined
   /** The `SharedKey` an owner adopts: the `key` of `shares`. */
   readonly sharedKey: SharedKey.Any | undefined
-  /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
-  readonly restore: false | ((model: Model, props: Props) => Model) | undefined
+  /**
+   * What history restore saves of an instance: `false` for nothing, `true` for the Model, or the
+   * Model to save.
+   */
+  readonly restore:
+    | boolean
+    | ((model: Model, props: Props) => Model)
+    | undefined
   /** An init function, with the definition's Model, message, events and props. */
   init<UI extends Model | InitStep<Model, Msg, Events, any>>(
     init: ($: Init<Model, Msg, Events, Props>) => UI
@@ -3107,8 +3113,14 @@ export declare namespace Definition {
       | undefined
     /** The `SharedKey` the component adopts as an owner, or `undefined` when it is its own key. */
     readonly sharedKey: SharedKey.Any | undefined
-    /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
-    readonly restore: false | ((model: any, props: any) => unknown) | undefined
+    /**
+     * What history restore saves of an instance: `false` for nothing, `true` for the Model, or the
+     * Model to save.
+     */
+    readonly restore:
+      | boolean
+      | ((model: any, props: any) => unknown)
+      | undefined
   }
 
   /**
@@ -3429,7 +3441,10 @@ export interface DefineOptions<
    * even from an entry an older build saved it in; the components below it are saved and restored
    * as usual. A function returns the Model to save from the current Model and props. It runs
    * when the Router saves, not on Back, so a field it clears is never written to `history.state`.
-   * One that throws leaves the instance out, with a warning logged once per component.
+   * One that throws leaves the instance out, with a warning logged once per component. `true`
+   * saves the Model and query results as leaving it out does, and is how a component opts in
+   * under a Router given `restore: "declared"`, which saves only the components that set
+   * `restore`.
    *
    * Leave out what depends on a Command an `update` started, such as a timer or a request, and
    * what only the DOM knew, such as hover, focus or a measurement: restore replays `init`'s
@@ -3437,7 +3452,7 @@ export interface DefineOptions<
    * one query's result, give its `queries` entry `restore: false`.
    */
   readonly restore?:
-    | false
+    | boolean
     | ((model: Model, props: Props) => NoInfer<Model>)
     | undefined
 }
